@@ -1,0 +1,6 @@
+(* Source files for the sml-rewrite library, in dependency order. *)
+
+$(SML_LIB)/basis/basis.mlb
+
+rewrite.sig
+rewrite.sml

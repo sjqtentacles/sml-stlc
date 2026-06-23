@@ -1,0 +1,6 @@
+package github.com/sjqtentacles/sml-stlc
+
+require {
+  github.com/sjqtentacles/sml-proof
+  github.com/sjqtentacles/sml-rewrite
+}

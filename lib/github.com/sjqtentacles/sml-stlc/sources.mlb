@@ -1,0 +1,15 @@
+(* Source files for the sml-stlc library, in dependency order.
+
+   sml-proof is loaded first; its own basis pulls in the vendored sml-logic
+   (so `structure Logic` and `structure Proof` are both in scope).  We then
+   load sml-rewrite for unification used by constraint-based type inference.
+   We deliberately do NOT reference ../sml-logic/sources.mlb directly here, to
+   avoid defining `structure Logic` twice — sml-proof already imports it. *)
+
+$(SML_LIB)/basis/basis.mlb
+
+../sml-proof/sources.mlb
+../sml-rewrite/sources.mlb
+
+stlc.sig
+stlc.sml
