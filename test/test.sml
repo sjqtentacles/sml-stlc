@@ -179,6 +179,18 @@ struct
   ; (case principalType tI of
         SOME _ => check "principalType I defined" true
       | NONE => check "principalType I defined" false)
+  (* type variables are rigid in both engines *)
+  ; agreeOn "ill App(I_a, TT)" (App (Lam ("x", TVar "a", V "x"), TT))
+  ; agreeOn "ill App(I_a, y : b)"
+      (Lam ("y", TVar "b", App (Lam ("x", TVar "a", V "x"), V "y")))
+  ; agreeOn "App(I_a, y : a)"
+      (Lam ("y", TVar "a", App (Lam ("x", TVar "a", V "x"), V "y")))
+  ; agreeOn "ill case branches a, b"
+      (Lam ("s", Sum (TVar "a", TVar "b"), Case (V "s", "x", V "x", "y", V "y")))
+  ; checkString "inferW keeps context type variables"
+      ("SOME (b * A)", tyOpt (inferW [("x", TVar "b"), ("y", A)] (Pair (V "x", V "y"))))
+  ; checkString "TVar and Base of one name stay distinct"
+      ("NONE", tyOpt (inferW [("y", Base "a")] (App (Lam ("x", TVar "a", V "x"), V "y"))))
   )
 
   (* ------------------------------------------------------------------ 7. ill-typed *)
@@ -207,6 +219,15 @@ struct
     let val nf = normalize term  (* cross-checks normSmall vs normNbE *)
     in check name (termEq nf expected)
     end
+
+  (* as normIs, but an exception is a failure *)
+  fun openIs name term expected =
+    check name (termEq (normalize term) expected handle _ => false)
+
+  val omega =
+    let val w = Lam ("x", Unit, App (V "x", V "x")) in App (w, w) end
+  val twoSteps = App (tI, App (tI, TT))
+  fun diverges f = (ignore (f ()); false) handle Diverge => true
 
   fun testNormalize () =
   ( section "Normalization (normSmall == normNbE)"
@@ -242,6 +263,28 @@ struct
   ; check "step normal => NONE" (case step TT of NONE => true | _ => false)
   ; check "normSmall already-normal" (termEq (normSmall TT) TT)
   ; check "normNbE already-normal" (termEq (normNbE TT) TT)
+  (* open terms *)
+  ; openIs "free variable" (V "x") (V "x")
+  ; openIs "beta to a free variable" (App (Lam ("x", A, V "x"), V "y")) (V "y")
+  ; openIs "free variable under a binder of the same name"
+      (App (Lam ("y", A, Lam ("x", A, V "y")), V "x")) (Lam ("z", A, V "x"))
+  ; openIs "free variable spelled like a generated name"
+      (App (Lam ("y", A, Lam ("x", A, Pair (V "y", V "x"))), V "x#0"))
+      (Lam ("z", A, Pair (V "x#0", V "z")))
+  ; openIs "stuck case"
+      (Case (V "s", "x", App (tI, V "x"), "y", V "k"))
+      (Case (V "s", "x", V "x", "y", V "k"))
+  (* untypable terms without a normal form *)
+  ; check "normSmall raises Diverge" (diverges (fn () => normSmall omega))
+  ; check "normalize raises Diverge" (diverges (fn () => normalize omega))
+  ; check "normalize raises Diverge on a discarded argument"
+      (diverges (fn () => normalize (App (Lam ("x", Unit, TT), omega))))
+  ; check "normSmallBounded: limit reached"
+      (case normSmallBounded 1 twoSteps of NONE => true | SOME _ => false)
+  ; check "normSmallBounded: exactly enough steps"
+      (case normSmallBounded 2 twoSteps of SOME t => termEq t TT | NONE => false)
+  ; check "normSmallBounded: normal term, no steps"
+      (case normSmallBounded 0 TT of SOME t => termEq t TT | NONE => false)
   )
 
   (* ------------------------------------------------------------------ 9. Curry-Howard bridge *)

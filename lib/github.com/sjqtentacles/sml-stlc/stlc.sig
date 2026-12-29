@@ -12,7 +12,7 @@
 
    TYPES
    -----
-       ty  ::=  TVar a            type variable (for inference)
+       ty  ::=  TVar a            type variable (rigid)
              |  Base b            an (uninterpreted) base type constant
              |  Unit              the unit type        (~ propositional True)
              |  Arr (t1, t2)      function type        (~ implication)
@@ -88,7 +88,8 @@ sig
   val infer  : ctx -> term -> ty option        (* synthesised type *)
 
   (* Engine B: constraint-based inference (Algorithm-W style, via Rewrite.unify).
-     Returns the principal type with type variables canonicalised (a0, a1, ...). *)
+     Type variables in annotations and in the context are rigid and keep their
+     names; any inference variable left unsolved is canonicalised (a0, a1, ...). *)
   val inferW : ctx -> term -> ty option
 
   (* the flagship cross-check: on a closed term both engines agree up to
@@ -99,11 +100,17 @@ sig
   (* ------------------------------------------------------------------ evaluation *)
   (* one beta/eta step (leftmost-outermost), NONE if normal. *)
   val step     : term -> term option
-  (* small-step normalization (Engine A) with a step cap. *)
+  (* raised when a normalizer gives up before reaching a normal form. *)
+  exception Diverge
+  (* small-step normalization (Engine A); raises Diverge after 100000 steps. *)
   val normSmall : term -> term
-  (* normalization by evaluation (Engine B). *)
+  (* the same with a chosen step limit: NONE if the term is not normal by then. *)
+  val normSmallBounded : int -> term -> term option
+  (* normalization by evaluation (Engine B). Free variables are allowed. There
+     is no step limit, so it may not return on a term that is not well-typed. *)
   val normNbE   : term -> term
-  (* the cross-check: both normalizers agree on well-typed terms. *)
+  (* the cross-check: both normalizers agree on well-typed terms, open or
+     closed. Raises Diverge if either gives up. *)
   val normalize : term -> term
 
   (* ------------------------------------------------------------------ Curry-Howard *)

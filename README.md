@@ -32,7 +32,7 @@ under **MLton** and **Poly/ML**.
 
 ```sml
 datatype ty =
-    TVar of string          (* type variable (for inference)       *)
+    TVar of string          (* type variable (rigid)               *)
   | Base of string          (* uninterpreted base type constant    *)
   | Unit                    (* unit type        (~ propositional 1) *)
   | Arr  of ty * ty         (* function type    (~ implication)     *)
@@ -65,6 +65,7 @@ structure Stlc : sig
   exception Parse of string
   exception Disagree of string
   exception BridgeScope of string
+  exception Diverge
 
   (* printing & equality *)
   val tyToString   : ty -> string
@@ -83,6 +84,7 @@ structure Stlc : sig
   (* evaluation *)
   val step      : term -> term option         (* one beta/projection step *)
   val normSmall : term -> term                 (* Engine A: small-step *)
+  val normSmallBounded : int -> term -> term option   (* step limit    *)
   val normNbE   : term -> term                 (* Engine B: NbE        *)
   val normalize : term -> term                 (* both must agree      *)
 
@@ -95,9 +97,14 @@ end
 ```
 
 `infer` returns `NONE` on type errors (it never raises). `inferW` returns the
-principal type with type variables canonicalised to `a0, a1, ...`.
+same type: type variables in annotations and in the context are rigid names in
+both engines, never holes to be solved.
 `principalType` runs both engines and raises `Disagree` if they disagree.
-`normalize` runs both normalizers and raises `Disagree` if they disagree.
+`normalize` runs both normalizers, on open or closed terms, and raises
+`Disagree` if they disagree. Untypable terms may have no normal form:
+`normSmall` (after 100000 steps) and `normalize` then raise `Diverge`,
+`normSmallBounded` returns `NONE`, and `normNbE`, which has no limit, may not
+return.
 
 ## Example
 
@@ -212,19 +219,19 @@ tools/polybuild                              Poly/ML build wrapper
 
 ## Tests
 
-103 deterministic checks across 9 sections:
+120 deterministic checks across 9 sections:
 
 - **Printing** (11): deterministic `tyToString` / `termToString`.
 - **tyEq** (8): structural type equality.
 - **termEq** (9): alpha-equivalence, binder scoping, type annotations.
 - **freeVars** (9): sorted, de-duplicated extraction with binder scoping.
 - **Typing — Engine A** (14): `infer`/`check` on I, K, S, pairs, sums, case.
-- **principalType** (12): bidirectional `infer` and Algorithm-W `inferW` agree
-  up to type-variable renaming on a closed corpus.
+- **principalType** (18): bidirectional `infer` and Algorithm-W `inferW` agree
+  up to type-variable renaming on a closed corpus, with rigid type variables.
 - **Ill-typed rejection** (8): `App(TT,TT)`, `Fst(TT)`, domain mismatch, free
   variables, mismatched case branches.
-- **Normalization** (11): small-step and NbE agree on beta, projections, case,
-  and an `S K K` reduction.
+- **Normalization** (22): small-step and NbE agree on beta, projections, case,
+  an `S K K` reduction and open terms; divergent terms raise `Diverge`.
 - **Curry-Howard bridge** (21): `typeToProp` mappings, `termToProof` produces
   closed proofs with no open assumptions, `proves` for I/K/S/pair combinators,
   `BridgeScope` on sums, `Type` on ill-typed terms, and cross-checks against
