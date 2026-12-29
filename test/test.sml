@@ -163,6 +163,11 @@ struct
              | SOME t => check name false)
       | _ => check name false
 
+  fun rigidOn name term =
+    checkString name (tyOpt (infer [] term) ^ ", " ^ tyOpt (infer [] term),
+                      tyOpt (inferWRigid [] term) ^ ", "
+                      ^ (tyOpt (principalType term) handle Disagree m => m))
+
   fun testPrincipal () =
   ( section "principalType (infer == inferW)"
   ; agreeOn "I" tI
@@ -179,18 +184,23 @@ struct
   ; (case principalType tI of
         SOME _ => check "principalType I defined" true
       | NONE => check "principalType I defined" false)
-  (* type variables are rigid in both engines *)
-  ; agreeOn "ill App(I_a, TT)" (App (Lam ("x", TVar "a", V "x"), TT))
-  ; agreeOn "ill App(I_a, y : b)"
+  (* type variables are rigid to [infer], [inferWRigid] and [principalType] *)
+  ; rigidOn "ill App(I_a, TT)" (App (Lam ("x", TVar "a", V "x"), TT))
+  ; rigidOn "ill App(I_a, y : b)"
       (Lam ("y", TVar "b", App (Lam ("x", TVar "a", V "x"), V "y")))
-  ; agreeOn "App(I_a, y : a)"
+  ; rigidOn "App(I_a, y : a)"
       (Lam ("y", TVar "a", App (Lam ("x", TVar "a", V "x"), V "y")))
-  ; agreeOn "ill case branches a, b"
+  ; rigidOn "ill case branches a, b"
       (Lam ("s", Sum (TVar "a", TVar "b"), Case (V "s", "x", V "x", "y", V "y")))
-  ; checkString "inferW keeps context type variables"
-      ("SOME (b * A)", tyOpt (inferW [("x", TVar "b"), ("y", A)] (Pair (V "x", V "y"))))
+  ; checkString "inferWRigid keeps context type variables"
+      ("SOME (b * A)", tyOpt (inferWRigid [("x", TVar "b"), ("y", A)] (Pair (V "x", V "y"))))
   ; checkString "TVar and Base of one name stay distinct"
-      ("NONE", tyOpt (inferW [("y", Base "a")] (App (Lam ("x", TVar "a", V "x"), V "y"))))
+      ("NONE", tyOpt (inferWRigid [("y", Base "a")] (App (Lam ("x", TVar "a", V "x"), V "y"))))
+  (* and holes to [inferW], whose result has them renamed *)
+  ; checkString "inferW instantiates a type variable"
+      ("SOME unit", tyOpt (inferW [] (App (Lam ("x", TVar "a", V "x"), TT))))
+  ; checkString "inferW renames type variables"
+      ("SOME (a0 * A)", tyOpt (inferW [("x", TVar "b"), ("y", A)] (Pair (V "x", V "y"))))
   )
 
   (* ------------------------------------------------------------------ 7. ill-typed *)
@@ -226,6 +236,14 @@ struct
 
   val omega =
     let val w = Lam ("x", Unit, App (V "x", V "x")) in App (w, w) end
+  (* n nested doublings of the identity on unit *)
+  fun slow n =
+    let
+      val u = Arr (Unit, Unit)
+      val twice = Lam ("f", u, Lam ("x", Unit, App (V "f", App (V "f", V "x"))))
+      fun nest 0 = Lam ("x", Unit, V "x")
+        | nest k = App (twice, nest (k - 1))
+    in App (nest n, TT) end
   val twoSteps = App (tI, App (tI, TT))
   fun diverges f = (ignore (f ()); false) handle Diverge => true
 
@@ -279,6 +297,9 @@ struct
   ; check "normalize raises Diverge" (diverges (fn () => normalize omega))
   ; check "normalize raises Diverge on a discarded argument"
       (diverges (fn () => normalize (App (Lam ("x", Unit, TT), omega))))
+  (* typable, but evaluating the discarded argument takes 2^20 beta steps *)
+  ; openIs "discarded argument with a long evaluation"
+      (App (Lam ("d", Unit, TT), slow 20)) TT
   ; check "normSmallBounded: limit reached"
       (case normSmallBounded 1 twoSteps of NONE => true | SOME _ => false)
   ; check "normSmallBounded: exactly enough steps"

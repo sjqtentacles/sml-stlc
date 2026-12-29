@@ -12,7 +12,7 @@
 
    TYPES
    -----
-       ty  ::=  TVar a            type variable (rigid)
+       ty  ::=  TVar a            type variable (for inference)
              |  Base b            an (uninterpreted) base type constant
              |  Unit              the unit type        (~ propositional True)
              |  Arr (t1, t2)      function type        (~ implication)
@@ -88,12 +88,17 @@ sig
   val infer  : ctx -> term -> ty option        (* synthesised type *)
 
   (* Engine B: constraint-based inference (Algorithm-W style, via Rewrite.unify).
-     Type variables in annotations and in the context are rigid and keep their
-     names; any inference variable left unsolved is canonicalised (a0, a1, ...). *)
+     Returns the principal type with type variables canonicalised (a0, a1, ...).
+     Type variables in annotations and in the context are holes that may be
+     instantiated, so it accepts some terms that [infer] rejects. *)
   val inferW : ctx -> term -> ty option
 
-  (* the flagship cross-check: on a closed term both engines agree up to
-     renaming of type variables; raises Disagree if not. *)
+  (* the same engine with those type variables rigid, as they are to [infer]:
+     they keep their names and are never instantiated. *)
+  val inferWRigid : ctx -> term -> ty option
+
+  (* the flagship cross-check: on a closed term [infer] and [inferWRigid]
+     agree; raises Disagree if not. *)
   exception Disagree of string
   val principalType : term -> ty option
 

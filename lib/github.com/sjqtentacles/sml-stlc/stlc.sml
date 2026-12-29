@@ -184,14 +184,17 @@ struct
   local
     structure R = Rewrite
 
-    (* A type variable in an annotation or context is a name the caller chose,
-       not a hole to solve, so it is as rigid here as it is to [infer]. *)
-    fun enc (TVar a)      = R.App ("tv_" ^ a, [])
-      | enc (Base b)      = R.App ("base_" ^ b, [])
-      | enc Unit          = R.App ("unit", [])
-      | enc (Arr (a, b))  = R.App ("arr",  [enc a, enc b])
-      | enc (Prod (a, b)) = R.App ("prod", [enc a, enc b])
-      | enc (Sum (a, b))  = R.App ("sum",  [enc a, enc b])
+    (* [tvar] encodes a type variable of an annotation or the context: as a
+       hole to solve, or as a name that is as rigid as it is to [infer] *)
+    fun encode tvar =
+      let
+        fun enc (TVar a)      = tvar a
+          | enc (Base b)      = R.App ("base_" ^ b, [])
+          | enc Unit          = R.App ("unit", [])
+          | enc (Arr (a, b))  = R.App ("arr",  [enc a, enc b])
+          | enc (Prod (a, b)) = R.App ("prod", [enc a, enc b])
+          | enc (Sum (a, b))  = R.App ("sum",  [enc a, enc b])
+      in enc end
 
     (* compose: result s such that apply s = apply s2 o apply s1 *)
     fun compose (s2, s1) =
@@ -202,9 +205,10 @@ struct
       case R.unify (R.apply s a) (R.apply s b) of
           SOME s' => SOME (compose (s', s))
         | NONE => NONE
-  in
-    fun inferW ctx term =
+
+    fun solve tvar ctx term =
       let
+        val enc = encode tvar
         val counter = ref 0
         fun fresh () =
           let val n = !counter in counter := n + 1; R.Var ("?t" ^ Int.toString n) end
@@ -293,7 +297,7 @@ struct
           | SOME (s, t) =>
               let
                 val solved = R.apply s t
-                (* canonicalize unsolved inference variables to a0, a1, ... in
+                (* canonicalize the variables left unsolved to a0, a1, ... in
                    order of first appearance, and decode back to ty. *)
                 val names = ref ([] : (string * string) list)
                 val n = ref 0
@@ -319,6 +323,9 @@ struct
                 SOME (dec solved)
               end
       end
+  in
+    val inferW      = solve (fn a => R.Var ("u_" ^ a))
+    val inferWRigid = solve (fn a => R.App ("tv_" ^ a, []))
   end
 
   (* ------------------------------------------------------------------ principalType *)
@@ -344,7 +351,7 @@ struct
       in go t end
   in
     fun principalType term =
-      case (infer [] term, inferW [] term) of
+      case (infer [] term, inferWRigid [] term) of
           (NONE, NONE) => NONE
         | (SOME ta, SOME tb) =>
             if tyEq (canonTy ta) (canonTy tb) then SOME ta
@@ -543,9 +550,11 @@ struct
       end
 
     fun normNbE t = nbe NONE t
-    (* evaluation is eager, so it can loop on an argument that small-step
-       reduction discards; the limit is far above the small-step cap *)
-    fun normNbEBounded t = nbe (SOME 1000000) t
+    (* evaluation is eager, so on an untypable term it can loop on an argument
+       that small-step reduction discards; a closed typable term always has a
+       normal form, however many steps it takes *)
+    fun normNbEBounded t =
+      nbe (case infer [] t of SOME _ => NONE | NONE => SOME 1000000) t
   end
 
   (* the cross-check: both normalizers must agree on well-typed terms. *)

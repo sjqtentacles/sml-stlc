@@ -11,9 +11,9 @@ Two independent type engines and two independent normalizers cross-check one
 another on every term:
 
 - **typing**: a bidirectional checker (`infer`/`check`) vs. constraint-based
-  (Algorithm-W-style) inference (`inferW`) using `Rewrite.unify` from the
-  vendored [`sml-rewrite`](https://github.com/sjqtentacles/sml-rewrite); they
-  must agree up to renaming of type variables (`principalType`).
+  (Algorithm-W-style) inference (`inferW`, `inferWRigid`) using `Rewrite.unify`
+  from the vendored [`sml-rewrite`](https://github.com/sjqtentacles/sml-rewrite);
+  `infer` and `inferWRigid` must agree (`principalType`).
 - **normalization**: leftmost-outermost small-step beta/projection reduction
   (`normSmall`) vs. normalization by evaluation (`normNbE`); they must produce
   alpha-equal normal forms (`normalize`).
@@ -32,7 +32,7 @@ under **MLton** and **Poly/ML**.
 
 ```sml
 datatype ty =
-    TVar of string          (* type variable (rigid)               *)
+    TVar of string          (* type variable (for inference)       *)
   | Base of string          (* uninterpreted base type constant    *)
   | Unit                    (* unit type        (~ propositional 1) *)
   | Arr  of ty * ty         (* function type    (~ implication)     *)
@@ -79,6 +79,7 @@ structure Stlc : sig
   val check  : ctx -> term -> ty -> bool
   val infer  : ctx -> term -> ty option     (* Engine A: bidirectional *)
   val inferW : ctx -> term -> ty option      (* Engine B: Algorithm-W   *)
+  val inferWRigid : ctx -> term -> ty option (* the same, rigid TVars   *)
   val principalType : term -> ty option      (* both engines must agree *)
 
   (* evaluation *)
@@ -97,9 +98,12 @@ end
 ```
 
 `infer` returns `NONE` on type errors (it never raises). `inferW` returns the
-same type: type variables in annotations and in the context are rigid names in
-both engines, never holes to be solved.
-`principalType` runs both engines and raises `Disagree` if they disagree.
+principal type with type variables canonicalised to `a0, a1, ...`; it treats
+type variables in annotations and in the context as holes, so it accepts
+`(\x:a. x) ()`, which `infer` rejects. `inferWRigid` is the same engine with
+those variables rigid, as they are to `infer`: names are kept and never solved.
+`principalType` runs `infer` and `inferWRigid` and raises `Disagree` if they
+disagree.
 `normalize` runs both normalizers, on open or closed terms, and raises
 `Disagree` if they disagree. Untypable terms may have no normal form:
 `normSmall` (after 100000 steps) and `normalize` then raise `Diverge`,
@@ -219,18 +223,19 @@ tools/polybuild                              Poly/ML build wrapper
 
 ## Tests
 
-120 deterministic checks across 9 sections:
+123 deterministic checks across 9 sections:
 
 - **Printing** (11): deterministic `tyToString` / `termToString`.
 - **tyEq** (8): structural type equality.
 - **termEq** (9): alpha-equivalence, binder scoping, type annotations.
 - **freeVars** (9): sorted, de-duplicated extraction with binder scoping.
 - **Typing — Engine A** (14): `infer`/`check` on I, K, S, pairs, sums, case.
-- **principalType** (18): bidirectional `infer` and Algorithm-W `inferW` agree
-  up to type-variable renaming on a closed corpus, with rigid type variables.
+- **principalType** (20): bidirectional `infer` and Algorithm-W inference
+  agree on a closed corpus, with rigid type variables in `inferWRigid` and
+  flexible, renamed ones in `inferW`.
 - **Ill-typed rejection** (8): `App(TT,TT)`, `Fst(TT)`, domain mismatch, free
   variables, mismatched case branches.
-- **Normalization** (22): small-step and NbE agree on beta, projections, case,
+- **Normalization** (23): small-step and NbE agree on beta, projections, case,
   an `S K K` reduction and open terms; divergent terms raise `Diverge`.
 - **Curry-Howard bridge** (21): `typeToProp` mappings, `termToProof` produces
   closed proofs with no open assumptions, `proves` for I/K/S/pair combinators,
