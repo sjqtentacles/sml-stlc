@@ -61,9 +61,9 @@ struct
       | _ => Int.compare (rank p, rank q)
     end
 
-  (* assumption sets: de-duplicated, ordered by pretty form.  Distinct
-     propositions can share a pretty form (Var "1" and TrueP), so ties are
-     broken structurally to keep equal ones adjacent. *)
+  (* assumption sets: de-duplicated, ordered by pretty form.  Ties are
+     broken structurally, so that only equal propositions are merged even if two
+     distinct ones should share a pretty form. *)
   fun insA (p, []) = [p]
     | insA (p, q :: qs) =
         let
