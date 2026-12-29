@@ -57,7 +57,9 @@ sig
   exception Loop
   val normalize : rules -> term -> term
 
-  (* normalise with an explicit step cap; NONE if the cap is exceeded. *)
+  (* normalise with an explicit step cap; NONE if more than that many steps
+     are needed.  A cap of 0 or less allows no steps, so it succeeds only on a
+     term already in normal form. *)
   val normalizeBounded : int -> rules -> term -> term option
 
   (* are two terms joinable (equal normal forms) under a rewrite system? *)
@@ -80,6 +82,8 @@ sig
      equations with the LPO induced by `prec`, computes and joins critical
      pairs, and interreduces, returning SOME of a confluent terminating
      rewrite system, or NONE if some equation cannot be oriented or the step
-     cap is exceeded. *)
+     cap is exceeded.  One step processes one equation.  A single
+     normalisation that needs more steps than `normalize` allows also gives
+     NONE; `Loop` is not raised. *)
   val complete : (string * string -> bool) -> int -> (term * term) list -> rules option
 end
