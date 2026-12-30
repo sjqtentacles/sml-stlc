@@ -163,6 +163,11 @@ struct
              | SOME t => check name false)
       | _ => check name false
 
+  fun rigidOn name term =
+    checkString name (tyOpt (infer [] term) ^ ", " ^ tyOpt (infer [] term),
+                      tyOpt (inferWRigid [] term) ^ ", "
+                      ^ (tyOpt (principalType term) handle Disagree m => m))
+
   fun testPrincipal () =
   ( section "principalType (infer == inferW)"
   ; agreeOn "I" tI
@@ -179,6 +184,23 @@ struct
   ; (case principalType tI of
         SOME _ => check "principalType I defined" true
       | NONE => check "principalType I defined" false)
+  (* type variables are rigid to [infer], [inferWRigid] and [principalType] *)
+  ; rigidOn "ill App(I_a, TT)" (App (Lam ("x", TVar "a", V "x"), TT))
+  ; rigidOn "ill App(I_a, y : b)"
+      (Lam ("y", TVar "b", App (Lam ("x", TVar "a", V "x"), V "y")))
+  ; rigidOn "App(I_a, y : a)"
+      (Lam ("y", TVar "a", App (Lam ("x", TVar "a", V "x"), V "y")))
+  ; rigidOn "ill case branches a, b"
+      (Lam ("s", Sum (TVar "a", TVar "b"), Case (V "s", "x", V "x", "y", V "y")))
+  ; checkString "inferWRigid keeps context type variables"
+      ("SOME (b * A)", tyOpt (inferWRigid [("x", TVar "b"), ("y", A)] (Pair (V "x", V "y"))))
+  ; checkString "TVar and Base of one name stay distinct"
+      ("NONE", tyOpt (inferWRigid [("y", Base "a")] (App (Lam ("x", TVar "a", V "x"), V "y"))))
+  (* and holes to [inferW], whose result has them renamed *)
+  ; checkString "inferW instantiates a type variable"
+      ("SOME unit", tyOpt (inferW [] (App (Lam ("x", TVar "a", V "x"), TT))))
+  ; checkString "inferW renames type variables"
+      ("SOME (a0 * A)", tyOpt (inferW [("x", TVar "b"), ("y", A)] (Pair (V "x", V "y"))))
   )
 
   (* ------------------------------------------------------------------ 7. ill-typed *)
@@ -207,6 +229,23 @@ struct
     let val nf = normalize term  (* cross-checks normSmall vs normNbE *)
     in check name (termEq nf expected)
     end
+
+  (* as normIs, but an exception is a failure *)
+  fun openIs name term expected =
+    check name (termEq (normalize term) expected handle _ => false)
+
+  val omega =
+    let val w = Lam ("x", Unit, App (V "x", V "x")) in App (w, w) end
+  (* n nested doublings of the identity on unit *)
+  fun slow n =
+    let
+      val u = Arr (Unit, Unit)
+      val twice = Lam ("f", u, Lam ("x", Unit, App (V "f", App (V "f", V "x"))))
+      fun nest 0 = Lam ("x", Unit, V "x")
+        | nest k = App (twice, nest (k - 1))
+    in App (nest n, TT) end
+  val twoSteps = App (tI, App (tI, TT))
+  fun diverges f = (ignore (f ()); false) handle Diverge => true
 
   fun testNormalize () =
   ( section "Normalization (normSmall == normNbE)"
@@ -242,6 +281,31 @@ struct
   ; check "step normal => NONE" (case step TT of NONE => true | _ => false)
   ; check "normSmall already-normal" (termEq (normSmall TT) TT)
   ; check "normNbE already-normal" (termEq (normNbE TT) TT)
+  (* open terms *)
+  ; openIs "free variable" (V "x") (V "x")
+  ; openIs "beta to a free variable" (App (Lam ("x", A, V "x"), V "y")) (V "y")
+  ; openIs "free variable under a binder of the same name"
+      (App (Lam ("y", A, Lam ("x", A, V "y")), V "x")) (Lam ("z", A, V "x"))
+  ; openIs "free variable spelled like a generated name"
+      (App (Lam ("y", A, Lam ("x", A, Pair (V "y", V "x"))), V "x#0"))
+      (Lam ("z", A, Pair (V "x#0", V "z")))
+  ; openIs "stuck case"
+      (Case (V "s", "x", App (tI, V "x"), "y", V "k"))
+      (Case (V "s", "x", V "x", "y", V "k"))
+  (* untypable terms without a normal form *)
+  ; check "normSmall raises Diverge" (diverges (fn () => normSmall omega))
+  ; check "normalize raises Diverge" (diverges (fn () => normalize omega))
+  ; check "normalize raises Diverge on a discarded argument"
+      (diverges (fn () => normalize (App (Lam ("x", Unit, TT), omega))))
+  (* typable, but evaluating the discarded argument takes 2^20 beta steps *)
+  ; openIs "discarded argument with a long evaluation"
+      (App (Lam ("d", Unit, TT), slow 20)) TT
+  ; check "normSmallBounded: limit reached"
+      (case normSmallBounded 1 twoSteps of NONE => true | SOME _ => false)
+  ; check "normSmallBounded: exactly enough steps"
+      (case normSmallBounded 2 twoSteps of SOME t => termEq t TT | NONE => false)
+  ; check "normSmallBounded: normal term, no steps"
+      (case normSmallBounded 0 TT of SOME t => termEq t TT | NONE => false)
   )
 
   (* ------------------------------------------------------------------ 9. Curry-Howard bridge *)

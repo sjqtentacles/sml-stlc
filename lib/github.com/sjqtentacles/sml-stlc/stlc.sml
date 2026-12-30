@@ -31,6 +31,7 @@ struct
   exception Parse of string
   exception Disagree of string
   exception BridgeScope of string
+  exception Diverge
 
   type ctx = (string * ty) list
   type prop = Logic.prop
@@ -183,12 +184,17 @@ struct
   local
     structure R = Rewrite
 
-    fun enc (TVar a)      = R.Var ("u_" ^ a)
-      | enc (Base b)      = R.App ("base_" ^ b, [])
-      | enc Unit          = R.App ("unit", [])
-      | enc (Arr (a, b))  = R.App ("arr",  [enc a, enc b])
-      | enc (Prod (a, b)) = R.App ("prod", [enc a, enc b])
-      | enc (Sum (a, b))  = R.App ("sum",  [enc a, enc b])
+    (* [tvar] encodes a type variable of an annotation or the context: as a
+       hole to solve, or as a name that is as rigid as it is to [infer] *)
+    fun encode tvar =
+      let
+        fun enc (TVar a)      = tvar a
+          | enc (Base b)      = R.App ("base_" ^ b, [])
+          | enc Unit          = R.App ("unit", [])
+          | enc (Arr (a, b))  = R.App ("arr",  [enc a, enc b])
+          | enc (Prod (a, b)) = R.App ("prod", [enc a, enc b])
+          | enc (Sum (a, b))  = R.App ("sum",  [enc a, enc b])
+      in enc end
 
     (* compose: result s such that apply s = apply s2 o apply s1 *)
     fun compose (s2, s1) =
@@ -199,9 +205,10 @@ struct
       case R.unify (R.apply s a) (R.apply s b) of
           SOME s' => SOME (compose (s', s))
         | NONE => NONE
-  in
-    fun inferW ctx term =
+
+    fun solve tvar ctx term =
       let
+        val enc = encode tvar
         val counter = ref 0
         fun fresh () =
           let val n = !counter in counter := n + 1; R.Var ("?t" ^ Int.toString n) end
@@ -290,7 +297,7 @@ struct
           | SOME (s, t) =>
               let
                 val solved = R.apply s t
-                (* canonicalize remaining type variables to a0, a1, ... in
+                (* canonicalize the variables left unsolved to a0, a1, ... in
                    order of first appearance, and decode back to ty. *)
                 val names = ref ([] : (string * string) list)
                 val n = ref 0
@@ -300,9 +307,7 @@ struct
                     | NONE =>
                         let val nm = "a" ^ Int.toString (!n)
                         in n := !n + 1; names := !names @ [(v, nm)]; nm end
-                fun dec (R.Var v) =
-                      (* either an original "u_a" tvar or a fresh "?t" var *)
-                      TVar (canon v)
+                fun dec (R.Var v) = TVar (canon v)
                   | dec (R.App ("unit", [])) = Unit
                   | dec (R.App ("arr", [a, b])) = Arr (dec a, dec b)
                   | dec (R.App ("prod", [a, b])) = Prod (dec a, dec b)
@@ -310,12 +315,17 @@ struct
                   | dec (R.App (sym, [])) =
                       if String.isPrefix "base_" sym
                       then Base (String.extract (sym, 5, NONE))
+                      else if String.isPrefix "tv_" sym
+                      then TVar (String.extract (sym, 3, NONE))
                       else raise Type ("decode: " ^ sym)
                   | dec _ = raise Type "decode: malformed"
               in
                 SOME (dec solved)
               end
       end
+  in
+    val inferW      = solve (fn a => R.Var ("u_" ^ a))
+    val inferWRigid = solve (fn a => R.App ("tv_" ^ a, []))
   end
 
   (* ------------------------------------------------------------------ principalType *)
@@ -341,7 +351,7 @@ struct
       in go t end
   in
     fun principalType term =
-      case (infer [] term, inferW [] term) of
+      case (infer [] term, inferWRigid [] term) of
           (NONE, NONE) => NONE
         | (SOME ta, SOME tb) =>
             if tyEq (canonTy ta) (canonTy tb) then SOME ta
@@ -425,12 +435,16 @@ struct
     | step (V _) = NONE
     | step TT = NONE
 
-  fun normSmall t =
+  fun normSmallBounded limit t =
     let
-      fun loop (0, cur) = cur
-        | loop (k, cur) =
-            (case step cur of SOME nxt => loop (k - 1, nxt) | NONE => cur)
-    in loop (100000, t) end
+      fun loop (k, cur) =
+        case step cur of
+            NONE => SOME cur
+          | SOME nxt => if k <= 0 then NONE else loop (k - 1, nxt)
+    in loop (limit, t) end
+
+  fun normSmall t =
+    case normSmallBounded 100000 t of SOME nf => nf | NONE => raise Diverge
 
   (* ------------------------------------------------------------------ NbE *)
   (* Semantic values: functions are SML closures (HOAS); neutrals are stuck
@@ -452,7 +466,15 @@ struct
       | NCase of neutral * (string * ty * (value -> value))
                          * (string * ty * (value -> value))
 
-    fun vApp (VLam (_, _, f)) a = f a
+    (* beta steps left before giving up; NONE for no limit. Every infinite
+       evaluation passes through [vApp] infinitely often. *)
+    val fuel = ref (NONE : int option)
+    fun burn () =
+      case !fuel of
+          NONE => ()
+        | SOME n => if n <= 0 then raise Diverge else fuel := SOME (n - 1)
+
+    fun vApp (VLam (_, _, f)) a = (burn (); f a)
       | vApp (VNeu n) a = VNeu (NApp (n, a))
       | vApp _ _ = raise Type "NbE: applied non-function"
 
@@ -488,8 +510,16 @@ struct
              | _ => raise Type "NbE: case on non-sum")
 
     val counter = ref 0
+    (* the free variables of the term, which binder names must not capture *)
+    val avoid = ref ([] : string list)
     fun fresh base =
-      let val n = !counter in counter := n + 1; base ^ "#" ^ Int.toString n end
+      let
+        val n = !counter
+        val name = base ^ "#" ^ Int.toString n
+      in
+        counter := n + 1;
+        if List.exists (fn x => x = name) (!avoid) then fresh base else name
+      end
 
     fun reify (VLam (x, ty, f)) =
           let val z = fresh x
@@ -512,14 +542,26 @@ struct
                   zy, reify (r (VNeu (NVar zy))))
           end
   in
-    fun normNbE t = (counter := 0; reify (eval [] t))
+    fun nbe limit t =
+      let val free = freeVars t
+      in
+        counter := 0; avoid := free; fuel := limit;
+        reify (eval (List.map (fn x => (x, VNeu (NVar x))) free) t)
+      end
+
+    fun normNbE t = nbe NONE t
+    (* evaluation is eager, so on an untypable term it can loop on an argument
+       that small-step reduction discards; a closed typable term always has a
+       normal form, however many steps it takes *)
+    fun normNbEBounded t =
+      nbe (case infer [] t of SOME _ => NONE | NONE => SOME 1000000) t
   end
 
   (* the cross-check: both normalizers must agree on well-typed terms. *)
   fun normalize t =
     let
       val a = normSmall t
-      val b = normNbE t
+      val b = normNbEBounded t
     in
       if termEq a b then a
       else raise Disagree

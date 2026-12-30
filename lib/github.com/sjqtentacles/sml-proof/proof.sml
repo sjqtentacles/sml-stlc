@@ -37,14 +37,45 @@ struct
     | propEq (Iff (a, b)) (Iff (c, d)) = propEq a c andalso propEq b d
     | propEq _ _ = false
 
-  (* assumption sets: de-duplicated, ordered by pretty form *)
+  (* structural total order; EQUAL exactly when propEq *)
+  fun propCompare (p, q) =
+    let
+      fun rank (Var _) = 0
+        | rank TrueP = 1
+        | rank FalseP = 2
+        | rank (Not _) = 3
+        | rank (And _) = 4
+        | rank (Or _) = 5
+        | rank (Imp _) = 6
+        | rank (Iff _) = 7
+      fun pair ((a, b), (c, d)) =
+        case propCompare (a, c) of EQUAL => propCompare (b, d) | ord => ord
+    in
+      case (p, q) of
+        (Var a, Var b) => String.compare (a, b)
+      | (Not a, Not b) => propCompare (a, b)
+      | (And x, And y) => pair (x, y)
+      | (Or x, Or y) => pair (x, y)
+      | (Imp x, Imp y) => pair (x, y)
+      | (Iff x, Iff y) => pair (x, y)
+      | _ => Int.compare (rank p, rank q)
+    end
+
+  (* assumption sets: de-duplicated, ordered by pretty form.  Ties are
+     broken structurally, so that only equal propositions are merged even if two
+     distinct ones should share a pretty form. *)
   fun insA (p, []) = [p]
     | insA (p, q :: qs) =
-        if propEq p q then q :: qs
-        else case String.compare (Logic.pretty p, Logic.pretty q) of
-               LESS => p :: q :: qs
-             | EQUAL => if propEq p q then q :: qs else p :: q :: qs
-             | GREATER => q :: insA (p, qs)
+        let
+          val ord = case String.compare (Logic.pretty p, Logic.pretty q) of
+                      EQUAL => propCompare (p, q)
+                    | ord => ord
+        in
+          case ord of
+            LESS => p :: q :: qs
+          | EQUAL => q :: qs
+          | GREATER => q :: insA (p, qs)
+        end
   fun unionA (xs, ys) = List.foldl insA ys xs
   fun removeA (a, xs) = List.filter (fn x => not (propEq a x)) xs
 

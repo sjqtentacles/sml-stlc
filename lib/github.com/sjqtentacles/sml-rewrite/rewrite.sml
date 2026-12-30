@@ -145,11 +145,12 @@ struct
 
   fun normalizeBounded cap rules t =
     let
-      fun loop 0 _ = NONE
-        | loop n u =
-            (case rewrite1 rules u of
-               NONE => SOME u
-             | SOME u' => loop (n - 1) u')
+      (* look for a redex before checking the budget: a term that reaches its
+         normal form in exactly `cap` steps is within the cap. *)
+      fun loop n u =
+        case rewrite1 rules u of
+          NONE => SOME u
+        | SOME u' => if n <= 0 then NONE else loop (n - 1) u'
     in
       loop cap t
     end
@@ -301,11 +302,11 @@ struct
         @ criticalPairs newRule newRule
 
       fun loop steps eqs rs =
-        if steps > maxSteps then NONE
-        else
           case pickSmallest eqs of
             NONE => SOME (List.map canonRule (List.rev rs))
           | SOME ((s, t), rest) =>
+              if steps >= maxSteps then NONE
+              else
               let
                 val s' = normalize rs s
                 val t' = normalize rs t
@@ -337,6 +338,7 @@ struct
                       end
               end
     in
-      loop 0 equations []
+      (* a normalisation that hits its own step cap also ends completion *)
+      loop 0 equations [] handle Loop => NONE
     end
 end

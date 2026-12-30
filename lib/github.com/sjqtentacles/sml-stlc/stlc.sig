@@ -88,22 +88,34 @@ sig
   val infer  : ctx -> term -> ty option        (* synthesised type *)
 
   (* Engine B: constraint-based inference (Algorithm-W style, via Rewrite.unify).
-     Returns the principal type with type variables canonicalised (a0, a1, ...). *)
+     Returns the principal type with type variables canonicalised (a0, a1, ...).
+     Type variables in annotations and in the context are holes that may be
+     instantiated, so it accepts some terms that [infer] rejects. *)
   val inferW : ctx -> term -> ty option
 
-  (* the flagship cross-check: on a closed term both engines agree up to
-     renaming of type variables; raises Disagree if not. *)
+  (* the same engine with those type variables rigid, as they are to [infer]:
+     they keep their names and are never instantiated. *)
+  val inferWRigid : ctx -> term -> ty option
+
+  (* the flagship cross-check: on a closed term [infer] and [inferWRigid]
+     agree; raises Disagree if not. *)
   exception Disagree of string
   val principalType : term -> ty option
 
   (* ------------------------------------------------------------------ evaluation *)
   (* one beta/eta step (leftmost-outermost), NONE if normal. *)
   val step     : term -> term option
-  (* small-step normalization (Engine A) with a step cap. *)
+  (* raised when a normalizer gives up before reaching a normal form. *)
+  exception Diverge
+  (* small-step normalization (Engine A); raises Diverge after 100000 steps. *)
   val normSmall : term -> term
-  (* normalization by evaluation (Engine B). *)
+  (* the same with a chosen step limit: NONE if the term is not normal by then. *)
+  val normSmallBounded : int -> term -> term option
+  (* normalization by evaluation (Engine B). Free variables are allowed. There
+     is no step limit, so it may not return on a term that is not well-typed. *)
   val normNbE   : term -> term
-  (* the cross-check: both normalizers agree on well-typed terms. *)
+  (* the cross-check: both normalizers agree on well-typed terms, open or
+     closed. Raises Diverge if either gives up. *)
   val normalize : term -> term
 
   (* ------------------------------------------------------------------ Curry-Howard *)
